@@ -10,6 +10,8 @@ from sip_connect.security import SecretBox
 
 VOBIZ_IPS = ("203.0.113.10", "203.0.113.11")
 
+pytest_plugins = ["tests.world"]
+
 
 @pytest.fixture
 def settings(tmp_path) -> Settings:  # type: ignore[no-untyped-def]

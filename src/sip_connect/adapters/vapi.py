@@ -257,13 +257,18 @@ class VapiAdapter(PartnerAdapter):
 
     # Undo -----------------------------------------------------------------------------
 
+    # A lost response can leave an object we never got the ID of, so fall back to its name.
+
     async def remove_number(self, ctx: PartnerContext) -> None:
         number_id = ctx.state.get("partner_number_id")
+        if not number_id:
+            body = await self._client.request("GET", "/phone-number")
+            number_id = next((o["id"] for o in items(body) if o.get("name") == ctx.name), None)
         if number_id:
             await self._client.request("DELETE", f"/phone-number/{number_id}", allow_404=True)
 
     async def remove_trunk(self, ctx: PartnerContext) -> None:
-        credential_id = ctx.state.get("partner_trunk_id")
+        credential_id = ctx.state.get("partner_trunk_id") or await self._find_credential(ctx.name)
         if credential_id:
             await self._client.request("DELETE", f"/credential/{credential_id}", allow_404=True)
 

@@ -83,6 +83,8 @@ class FakeVobiz(_Fake):
         self.balance = 50.0
         self.cdrs: list[dict[str, Any]] = []
         self.active_calls_on: set[str] = set()
+        # PRD risk: trunk create may not attach credential_uuid / primary_uri_uuid.
+        self.ignore_trunk_attach = False
 
     def local_path(self, request: httpx.Request) -> str:
         return request.url.path.removeprefix(f"/api/v1/Account/{VOBIZ_AUTH_ID}")
@@ -122,6 +124,9 @@ class FakeVobiz(_Fake):
                     obj["password"] = "*****"  # Vobiz returns it redacted
                 if collection == "trunks":
                     obj["trunk_domain"] = f"{obj_id}.sip.vobiz.ai"
+                    if self.ignore_trunk_attach:
+                        obj.pop("credential_uuid", None)
+                        obj.pop("primary_uri_uuid", None)
                 store[obj_id] = obj
                 return httpx.Response(201, json=obj)
             if m := re.fullmatch(rf"/{collection}/([\w-]+)", path):
@@ -132,6 +137,7 @@ class FakeVobiz(_Fake):
                     return httpx.Response(200, json=obj)
                 if method == "DELETE":
                     if collection == "trunks" and m[1] in self.active_calls_on:
+                        self.active_calls_on.discard(m[1])  # calls end after one refusal
                         return httpx.Response(409, json={"message": "active calls"})
                     del store[m[1]]
                     return httpx.Response(204)

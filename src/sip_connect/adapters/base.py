@@ -12,11 +12,18 @@ from sip_connect.steps import Direction
 class StepError(Exception):
     """A step failed for a reason we can explain in plain words, with a fix."""
 
-    def __init__(self, code: str, message: str, hint: str | None = None) -> None:
+    def __init__(
+        self,
+        code: str,
+        message: str,
+        hint: str | None = None,
+        details: list[dict[str, Any]] | None = None,
+    ) -> None:
         super().__init__(message)
         self.code = code
         self.message = message
         self.hint = hint
+        self.details = details
 
 
 @dataclass(frozen=True)
