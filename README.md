@@ -1,13 +1,65 @@
 # sip-connect
 
 One-click SIP connect: links a customer's Vobiz account to their voice AI partner in one action.
-See the PRD, "SIP integrations PRD: one-click Vobiz × partner connect".
+The user enters a Vobiz Auth ID and Token and the partner's API key, picks a number and an agent,
+and presses **Connect**. The server creates the SIP trunk on Vobiz, registers the matching trunk
+and number on the partner, attaches the agent and cross-checks both sides. The page shows each
+step live with what is happening and why.
+
+Implements the PRD "SIP integrations PRD: one-click Vobiz × partner connect", internal-alpha
+scope: **Vapi** and **Retell AI** in full mode.
+
+## Setup
+
+```sh
+uv sync
+cp .env.example .env
+# Fill in SIP_CONNECT_SECRET_KEY (command in .env.example) and VOBIZ_SIGNALING_IPS
+# (from the Vobiz IP whitelisting page; there is no machine-readable feed yet).
+uv run sip-connect            # http://127.0.0.1:8000/?partner=vapi  (or ?partner=retell)
+```
+
+`uv run sip-connect --host 0.0.0.0 --port 8000 --env-file .env` changes the bind address and env file.
+
+## How it works
+
+| Piece | Module |
+|---|---|
+| Steps, UI copy and per-direction plan | `steps.py` |
+| Orchestrator: run, save after every step, retry, undo, disconnect, resume, test call | `orchestrator.py` |
+| Step implementations and the 4.1 cross-check | `step_runner.py` |
+| Checks 0.1–0.3 (keys, numbers, agents, preflight) | `checks.py` |
+| Vobiz / Vapi / Retell adapters | `adapters/` |
+| Encrypted secrets with expiry (keys, 24 h SIP password) | `secret_store.py`, `security.py` |
+| HTTP API + SSE, rate limits | `api.py`, `ratelimit.py` |
+| Connect, Progress and Connected screens | `static/` |
+
+Endpoints: `POST /connect/validate`, `POST /connections`, `GET /runs/{id}/events` (SSE),
+`POST /runs/{id}/retry`, `POST /runs/{id}/undo`, `POST /connections/{id}/test-call`,
+`DELETE /connections/{id}`; plus `GET /runs/{id}` (support run log), `GET /connections/{id}`
+(summary and JSON download), `POST /connections/{id}/forget-keys` and `GET /partners`.
+
+Every object is named `vobiz-connect-{partner}-{connection id}`. A re-run finds and reuses those
+objects, and Undo/Disconnect delete only them. Keys are dropped after a run unless the user
+opts to save them. Run logs keep status codes, request IDs and timings, never keys or bodies.
+
+## Assumptions to confirm before going live
+
+The PRD names the Vobiz endpoints but not every detail. These are isolated in
+`adapters/vobiz.py` and should be pinned down with contract tests against a Vobiz sandbox:
+
+- Auth headers `X-Auth-ID` / `X-Auth-Token`; list/read/update/delete at `/{collection}/{id}`.
+- Balance from `GET /Account/{auth_id}/`; unlinking with `POST /numbers/{number}/unassign`.
+- Response field names (read tolerantly: `trunk_id`/`trunk_domain`, `credential_uuid`, …).
+- CDR fields used by the inbound test call (`to_number`, `start_time`, `hangup_cause`).
+- PRD open risks remain open: trunk create attaching `credential_uuid`/`primary_uri_uuid`
+  (the 4.1 cross-check reads these back and flags a mismatch), URI transport, and the signaling
+  IP feed.
 
 ## Development
 
 ```sh
-uv sync
-uv run pytest
+uv run pytest                                   # fakes of Vobiz, Vapi and Retell; no network
 uv run ruff check . && uv run ruff format --check .
 uv run mypy
 ```

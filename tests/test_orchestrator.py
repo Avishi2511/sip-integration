@@ -180,6 +180,7 @@ async def test_number_on_another_route_needs_explicit_yes(world_factory) -> None
     assert run.state == RunState.FAILED and run.current_step == "3.3"
     [failed] = [e for e in w.orch.snapshot(run.id) if e.get("status") == "failed"]
     assert failed["error"]["code"] == "number_in_use"
+    assert failed["error"]["route"] == "trunk other-trunk"
     assert w.vobiz.numbers["918099999999"]["trunk_group_id"] == "other-trunk"
 
     w.orch.retry(run.id, RetryRequest(confirm_move_route="trunk other-trunk"))

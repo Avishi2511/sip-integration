@@ -16,7 +16,7 @@ def describe(exc: StepError | ApiError, *, step: str, partner: str) -> dict[str,
         error: dict[str, Any] = {"code": exc.code, "message": exc.message, "hint": exc.hint}
         if exc.details:
             error["details"] = exc.details
-        return error
+        return error | exc.extra
 
     side = "Vobiz" if exc.side == "vobiz" else partner
     base: dict[str, Any] = {"status": exc.status, "partner_message": exc.message}

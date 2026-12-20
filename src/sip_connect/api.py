@@ -117,16 +117,19 @@ def create_app(settings: Settings | None = None, transports: Transports | None =
         return (static / "index.html").read_text(encoding="utf-8")
 
     @app.get("/partners")
-    async def partners() -> list[dict[str, Any]]:
-        return [
-            {
-                "key": cls.key,
-                "name": cls.display_name,
-                "regions": list(cls.regions),
-                "key_fields": [f.__dict__ for f in cls.key_fields],
-            }
-            for cls in PARTNERS.values()
-        ]
+    async def partners() -> dict[str, Any]:
+        return {
+            "vobiz_console": settings.vobiz_console_base,
+            "partners": [
+                {
+                    "key": cls.key,
+                    "name": cls.display_name,
+                    "regions": list(cls.regions),
+                    "key_fields": [f.__dict__ for f in cls.key_fields],
+                }
+                for cls in PARTNERS.values()
+            ],
+        }
 
     @app.post("/connect/validate")
     async def validate(req: ValidateRequest) -> dict[str, Any]:

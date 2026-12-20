@@ -18,12 +18,15 @@ class StepError(Exception):
         message: str,
         hint: str | None = None,
         details: list[dict[str, Any]] | None = None,
+        extra: dict[str, Any] | None = None,
     ) -> None:
         super().__init__(message)
         self.code = code
         self.message = message
         self.hint = hint
         self.details = details
+        # Structured values the UI acts on, e.g. the route to confirm moving a number off.
+        self.extra = extra or {}
 
 
 @dataclass(frozen=True)

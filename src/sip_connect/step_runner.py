@@ -236,6 +236,7 @@ class StepRunner:
                         "number_in_use",
                         f"{self.ctx.number_e164} is linked to {route}. Move it to this agent?",
                         "Confirm the move, then retry this step.",
+                        extra={"route": route},
                     )
                 await self.vobiz.unassign_number(number.raw)
                 note = f"Moved from {route}."

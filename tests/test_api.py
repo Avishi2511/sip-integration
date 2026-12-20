@@ -61,7 +61,9 @@ def wait_for_state(client: TestClient, run_id: str, *states: str) -> dict[str, A
 
 def test_index_and_partners(client: TestClient) -> None:
     assert "<" in client.get("/?partner=retell").text
-    partners = {p["key"]: p for p in client.get("/partners").json()}
+    data = client.get("/partners").json()
+    assert data["vobiz_console"] == "https://console.vobiz.test"
+    partners = {p["key"]: p for p in data["partners"]}
     assert set(partners) == {"vapi", "retell"}
     assert partners["vapi"]["regions"] == ["us", "eu"]
 
