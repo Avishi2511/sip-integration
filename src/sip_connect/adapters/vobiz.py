@@ -7,7 +7,9 @@ Assumptions not given by the PRD, kept here so a contract test can pin them down
   * Auth is the X-Auth-ID / X-Auth-Token header pair.
   * Each collection is listed with GET on the collection path, and read, updated (POST) and
     deleted (DELETE) at /{collection}/{id}.
-  * The account balance is read from GET /Account/{auth_id}/.
+  * Confirmed against the live API (Dec 2026): GET /numbers returns {"items": [...]} with the
+    number in `e164`; GET /balance returns {"balances": [...]}; GET /trunks returns
+    {"objects": [...]} with trunk_id, trunk_domain, credential_uuid, primary_uri_uuid.
   * A number is unlinked with POST /numbers/{number}/unassign.
   * Response field names vary, so they are read through `pick` with the likely spellings.
   * Console links use VOBIZ_CONSOLE_BASE with the collection name as the path.
@@ -124,8 +126,9 @@ class VobizAdapter:
     async def list_numbers(self) -> list[VobizNumber]:
         body = await self._client.request("GET", "/numbers")
         numbers = []
-        for obj in items(body, "numbers"):
-            raw = pick(obj, "number", "phone_number")
+        for obj in items(body, "items", "numbers"):
+            # Live API: {"items": [{"e164": "+91...", ...}], "page", "per_page", "total"}.
+            raw = pick(obj, "e164", "number", "phone_number")
             if not raw:
                 continue
             try:
@@ -146,8 +149,10 @@ class VobizAdapter:
         return next((n for n in await self.list_numbers() if n.e164 == e164), None)
 
     async def get_balance(self) -> float | None:
-        body = await self._client.request("GET", "/")
-        value = pick(body if isinstance(body, dict) else None, "cash_credits", "balance")
+        # Live API: {"balances": [{"currency", "balance", "available_balance", ...}]}.
+        body = await self._client.request("GET", "/balance")
+        balances = items(body, "balances")
+        value = pick(balances[0] if balances else None, "available_balance", "balance")
         try:
             return float(value) if value is not None else None
         except (TypeError, ValueError):

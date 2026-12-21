@@ -93,11 +93,26 @@ class FakeVobiz(_Fake):
         return request.headers.get("X-Auth-Token") == VOBIZ_TOKEN
 
     def route(self, method: str, path: str, body: Any) -> httpx.Response:
-        if (method, path) == ("GET", "/"):
-            return httpx.Response(200, json={"cash_credits": str(self.balance)})
+        if (method, path) == ("GET", "/balance"):
+            return httpx.Response(
+                200,
+                json={
+                    "balances": [
+                        {
+                            "currency": "INR",
+                            "balance": self.balance,
+                            "available_balance": self.balance,
+                        }
+                    ]
+                },
+            )
         if (method, path) == ("GET", "/numbers"):
-            return httpx.Response(200, json={"objects": list(self.numbers.values())})
-        if m := re.fullmatch(r"/numbers/(\w+)/(assign|unassign)", path):
+            # Shaped like the live API: the number is in `e164`.
+            listed = [{**n, "e164": "+" + raw} for raw, n in self.numbers.items()]
+            for n in listed:
+                n.pop("number", None)
+            return httpx.Response(200, json={"items": listed, "page": 1, "total": len(listed)})
+        if m := re.fullmatch(r"/numbers/(?:\+|%2B)?(\d+)/(assign|unassign)", path):
             num = self.numbers.get(m[1])
             if num is None:
                 return _not_found()

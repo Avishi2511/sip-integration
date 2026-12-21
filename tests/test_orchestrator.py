@@ -138,7 +138,7 @@ async def test_undo_removes_everything_in_reverse_order(world_factory) -> None: 
     assert w.partner.credentials == {} and w.partner.numbers == {}
     assert w.vobiz.numbers[NUMBER_RAW]["trunk_group_id"] is None
     vobiz_undo = [p for _, p in w.vobiz.writes()[before_vobiz:]]
-    assert vobiz_undo[0] == f"/numbers/{NUMBER_RAW}/unassign"  # number first
+    assert vobiz_undo[0] == f"/numbers/+{NUMBER_RAW}/unassign"  # number first
     assert vobiz_undo[-1].startswith("/credentials/")  # login last
     with w.sessions.begin() as session:
         assert session.get(Connection, conn.id).state == "removed"  # type: ignore[union-attr]
