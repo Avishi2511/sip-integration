@@ -64,7 +64,8 @@ def test_index_and_partners(client: TestClient) -> None:
     data = client.get("/partners").json()
     assert data["vobiz_console"] == "https://console.vobiz.test"
     partners = {p["key"]: p for p in data["partners"]}
-    assert set(partners) == {"vapi", "retell"}
+    assert set(partners) == {"vapi", "retell", "elevenlabs"}
+    assert partners["elevenlabs"]["regions"] == ["global", "eu", "in"]
     assert partners["vapi"]["regions"] == ["us", "eu"]
 
 

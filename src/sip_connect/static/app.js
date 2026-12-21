@@ -380,7 +380,7 @@ function renderStep(step, isCurrent) {
         `Open in ${sideLabel(obj.side)}`)
     : h("span", { class: "side" }, sideLabel(step.side));
   const header = isCurrent || failed ? `${step.step} ${step.status_line}` : `${step.step} ${
-    status === "done" || status === "skipped" ? step.status_line || step.title : step.title}`;
+    status === "done" ? step.status_line || step.title : step.title}`;
 
   const details = [];
   if ((status === "done" || status === "skipped") && (obj || step.note)) {
@@ -407,8 +407,28 @@ function renderStep(step, isCurrent) {
     isCurrent && status === "running" ? h("span", { class: "side" }, "Happening now") : link);
 }
 
+function renderConsoleAction(step) {
+  // TCP/TLS partners: the Vobiz API can't set the URI's transport yet, so the user does it.
+  const e = step.error;
+  return h("div", { class: "detail" },
+    h("div", { class: "notice warn" }, h("strong", {}, "One manual step in the Vobiz Console"),
+      h("div", { class: "small" }, e.message),
+      h("ol", { class: "small" },
+        h("li", {}, "Open the forwarding address ", h("code", {}, e.sip_uri), " in the Vobiz Console."),
+        h("li", {}, "Set Transport to ", h("code", {}, e.transport), " ", copyButton(e.transport), " and save."),
+        h("li", {}, "Come back and continue."))),
+    h("div", { class: "actions" },
+      h("a", { href: e.console_link, target: "_blank", rel: "noopener" }, "Open in Vobiz Console"),
+      h("button", { class: "primary", type: "button", onclick: () => retry({}) }, "Check again"),
+      h("button", { type: "button", onclick: () => retry({ transport_confirmed: true }) },
+        `I've set it to ${e.transport}, continue`),
+      h("button", { class: "danger", type: "button", onclick: () => undoRun("Undo everything") },
+        "Undo everything")));
+}
+
 function renderError(step) {
   const e = step.error;
+  if (e.code === "transport_needs_console") return renderConsoleAction(step);
   return h("div", { class: "detail" },
     h("div", { class: "notice bad" }, h("strong", {}, e.message),
       e.partner_message ? h("div", { class: "small mono" }, `${sideLabel(step.side)} said: ${e.partner_message}`) : null,

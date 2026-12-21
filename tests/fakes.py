@@ -122,6 +122,8 @@ class FakeVobiz(_Fake):
                 obj = {id_key: obj_id, **body}
                 if collection == "credentials":
                     obj["password"] = "*****"  # Vobiz returns it redacted
+                if collection == "origination-uris":
+                    obj["transport"] = "udp"  # create can't set it; Vobiz infers one
                 if collection == "trunks":
                     obj["trunk_domain"] = f"{obj_id}.sip.vobiz.ai"
                     if self.ignore_trunk_attach:
@@ -231,3 +233,61 @@ class FakeRetell(_Fake):
             obj.update(body)
             return httpx.Response(200, json=obj)
         return _not_found()
+
+
+ELEVENLABS_KEY = "xi-key"
+
+
+class FakeElevenLabs(_Fake):
+    def __init__(self) -> None:
+        super().__init__()
+        self.agents = [{"agent_id": "el-agent-1", "name": "Concierge"}]
+        self.numbers: dict[str, dict[str, Any]] = {}
+        self.calls: list[dict[str, Any]] = []
+        self.hosts: list[str] = []
+
+    def authorized(self, request: httpx.Request) -> bool:
+        self.hosts.append(request.url.host)
+        return request.headers.get("xi-api-key") == ELEVENLABS_KEY
+
+    def route(self, method: str, path: str, body: Any) -> httpx.Response:
+        if (method, path) == ("GET", "/v1/convai/agents"):
+            return httpx.Response(200, json={"agents": self.agents, "has_more": False})
+        if (method, path) == ("POST", "/v1/convai/sip-trunk/outbound-call"):
+            self.calls.append(body)
+            return httpx.Response(200, json={"success": True, "sip_call_id": "sip-1"})
+        if path == "/v1/convai/phone-numbers":
+            if method == "GET":
+                return httpx.Response(200, json=list(self.numbers.values()))
+            number_id = self.new_id("phnum_")
+            obj = {"phone_number_id": number_id, **_strip_password(body)}
+            if "outbound_trunk_config" in obj:
+                obj["outbound_trunk"] = obj.pop("outbound_trunk_config")
+            self.numbers[number_id] = obj
+            return httpx.Response(200, json={"phone_number_id": number_id})
+        if m := re.fullmatch(r"/v1/convai/phone-numbers/([\w-]+)", path):
+            obj = self.numbers.get(m[1])
+            if obj is None:
+                return _not_found()
+            if method == "GET":
+                return httpx.Response(200, json=obj)
+            if method == "DELETE":
+                del self.numbers[m[1]]
+                return httpx.Response(200, json={})
+            patch = _strip_password(body)
+            if "agent_id" in patch:
+                obj["assigned_agent"] = {"agent_id": patch.pop("agent_id")}
+            if "outbound_trunk_config" in patch:
+                obj["outbound_trunk"] = patch.pop("outbound_trunk_config")
+            obj.update(patch)
+            return httpx.Response(200, json=obj)
+        return _not_found()
+
+
+def _strip_password(body: dict[str, Any]) -> dict[str, Any]:
+    """ElevenLabs never returns the trunk password."""
+    out = json.loads(json.dumps(body))
+    creds = out.get("outbound_trunk_config", {}).get("credentials")
+    if isinstance(creds, dict):
+        creds.pop("password", None)
+    return out

@@ -19,7 +19,7 @@ from sip_connect.adapters.base import (
     StepOutcome,
 )
 from sip_connect.adapters.http import ApiError
-from sip_connect.adapters.vobiz import VobizAdapter
+from sip_connect.adapters.vobiz import OriginationUri, VobizAdapter
 from sip_connect.formats import bare_host, sip_uri
 from sip_connect.secret_store import RETRY_WINDOW, SecretStore, sip_password_secret_id
 from sip_connect.security import generate_sip_password
@@ -159,29 +159,53 @@ class StepRunner:
                 "Retry step 2.5.",
             )
         uri = sip_uri(str(address))
-        uri_id = self.state.get("origination_uri_id")
         current = None
-        if uri_id:
+        if uri_id := self.state.get("origination_uri_id"):
             current = await self.vobiz.get_origination_uri(str(uri_id))
-            if current is None:
-                uri_id = None
-        if not uri_id and (found := await self.vobiz.find_origination_uri(self.ctx.name)):
-            uri_id, current = found
-        reused = uri_id is not None
-        if uri_id is None:
+        if current is None:
+            current = await self.vobiz.find_origination_uri(self.ctx.name)
+        reused = current is not None
+        if current is None:
             uri_id = await self.vobiz.create_origination_uri(self.ctx.name, uri)
-        elif current != uri:
-            await self.vobiz.update_origination_uri(str(uri_id), uri)
+        else:
+            uri_id = current.id
+            if current.sip_uri != uri:
+                await self.vobiz.update_origination_uri(uri_id, uri)
+        link = self.vobiz.console_link("origination-uris", str(uri_id))
         self.state.update(origination_uri_id=str(uri_id), origination_uri=uri)
+        note = self._check_uri_transport(current, uri, link)
         return StepOutcome(
             object=CreatedObject(
                 side="vobiz",
                 type="Origination URI",
                 id=str(uri_id),
                 label=uri,
-                console_link=self.vobiz.console_link("origination-uris", str(uri_id)),
+                console_link=link,
                 reused=reused,
-            )
+            ),
+            note=note,
+        )
+
+    def _check_uri_transport(
+        self, current: OriginationUri | None, uri: str, link: str
+    ) -> str | None:
+        """TCP/TLS partners need the URI's transport pinned in the Console until the API can set it.
+
+        The step pauses with a deep link and the exact value; the user confirms, then retries.
+        """
+        wanted = self.partner.inbound_transport
+        if wanted == "udp":
+            return None
+        if current is not None and current.transport == wanted:
+            return f"Transport is {wanted.upper()}."
+        if self.state.get("transport_confirmed"):
+            return f"You set Transport to {wanted.upper()} in the Vobiz Console."
+        raise StepError(
+            "transport_needs_console",
+            f"{self.partner.display_name} takes calls over {wanted.upper()}, and the Vobiz API "
+            "can't set a forwarding address's transport yet.",
+            f"Open the URI in the Vobiz Console, set Transport to {wanted.upper()}, then continue.",
+            extra={"console_link": link, "transport": wanted.upper(), "sip_uri": uri},
         )
 
     async def create_inbound_trunk(self) -> StepOutcome:
@@ -297,13 +321,25 @@ class StepRunner:
                 )
         if "3.1" in self.plan:
             uri = await self.vobiz.get_origination_uri(str(s.get("origination_uri_id")))
-            if uri != s.get("origination_uri"):
+            if uri is None or uri.sip_uri != s.get("origination_uri"):
                 found.append(
                     Mismatch(
                         "vobiz",
                         "forwarding address",
                         str(s.get("origination_uri")),
-                        str(uri or "missing"),
+                        uri.sip_uri if uri else "missing",
+                        "3.1",
+                    )
+                )
+            wanted = self.partner.inbound_transport
+            # Only checkable when Vobiz reports the transport.
+            if uri is not None and uri.transport and uri.transport != wanted:
+                found.append(
+                    Mismatch(
+                        "vobiz",
+                        "forwarding address transport",
+                        wanted.upper(),
+                        uri.transport.upper(),
                         "3.1",
                     )
                 )

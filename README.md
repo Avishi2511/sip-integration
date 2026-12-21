@@ -6,8 +6,15 @@ and presses **Connect**. The server creates the SIP trunk on Vobiz, registers th
 and number on the partner, attaches the agent and cross-checks both sides. The page shows each
 step live with what is happening and why.
 
-Implements the PRD "SIP integrations PRD: one-click Vobiz × partner connect", internal-alpha
-scope: **Vapi** and **Retell AI** in full mode.
+Implements the PRD "SIP integrations PRD: one-click Vobiz × partner connect" for **Vapi**,
+**Retell AI** and **ElevenLabs**, all in full mode.
+
+ElevenLabs takes inbound calls over TCP, and the Vobiz API can't yet set a forwarding address's
+transport. So for inbound, step 3.1 pauses with a Vobiz Console deep link and the exact value
+(TCP). The user sets it, then presses **Check again**, which reads the transport back, or
+**I've set it**, for when Vobiz doesn't report the field. The 4.1 cross-check flags the
+transport whenever Vobiz reports it. Outbound-only ElevenLabs needs no manual step.
+ElevenLabs data-residency workspaces (EU, IN) are picked on the Connect form.
 
 ## Setup
 
@@ -16,7 +23,7 @@ uv sync
 cp .env.example .env
 # Fill in SIP_CONNECT_SECRET_KEY (command in .env.example) and VOBIZ_SIGNALING_IPS
 # (from the Vobiz IP whitelisting page; there is no machine-readable feed yet).
-uv run sip-connect            # http://127.0.0.1:8000/?partner=vapi  (or ?partner=retell)
+uv run sip-connect            # http://127.0.0.1:8000/?partner=vapi  (or retell, elevenlabs)
 ```
 
 `uv run sip-connect --host 0.0.0.0 --port 8000 --env-file .env` changes the bind address and env file.
@@ -29,7 +36,7 @@ uv run sip-connect            # http://127.0.0.1:8000/?partner=vapi  (or ?partne
 | Orchestrator: run, save after every step, retry, undo, disconnect, resume, test call | `orchestrator.py` |
 | Step implementations and the 4.1 cross-check | `step_runner.py` |
 | Checks 0.1–0.3 (keys, numbers, agents, preflight) | `checks.py` |
-| Vobiz / Vapi / Retell adapters | `adapters/` |
+| Vobiz / Vapi / Retell / ElevenLabs adapters | `adapters/` |
 | Encrypted secrets with expiry (keys, 24 h SIP password) | `secret_store.py`, `security.py` |
 | HTTP API + SSE, rate limits | `api.py`, `ratelimit.py` |
 | Connect, Progress and Connected screens | `static/` |

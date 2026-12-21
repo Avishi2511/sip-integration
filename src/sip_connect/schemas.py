@@ -47,6 +47,8 @@ class RetryRequest(KeysIn):
     # Re-run from an earlier step, e.g. the step that wrote a value the cross-check flagged.
     from_step: str | None = None
     confirm_move_route: str | None = None
+    # The user set the forwarding address's transport in the Vobiz Console (TCP/TLS partners).
+    transport_confirmed: bool = False
 
 
 class TestCallRequest(KeysIn):

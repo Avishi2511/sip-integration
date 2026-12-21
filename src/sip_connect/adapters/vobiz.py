@@ -44,6 +44,24 @@ class VobizNumber:
 
 
 @dataclass(frozen=True)
+class OriginationUri:
+    id: str
+    sip_uri: str
+    # The URI object carries a transport, but create can't set it (PRD risk): Vobiz infers one,
+    # and TCP/TLS partners need it pinned in the Console. None when Vobiz doesn't report it.
+    transport: str | None
+
+
+def _uri(obj: dict[str, Any]) -> OriginationUri:
+    transport = pick(obj, "transport")
+    return OriginationUri(
+        id=_object_id(obj, "uri_uuid"),
+        sip_uri=str(pick(obj, "sip_uri") or ""),
+        transport=str(transport).lower() if transport else None,
+    )
+
+
+@dataclass(frozen=True)
 class VobizTrunk:
     id: str
     name: str
@@ -211,18 +229,16 @@ class VobizAdapter:
 
     # Origination URIs ---------------------------------------------------------------------
 
-    async def find_origination_uri(self, name: str) -> tuple[str, str] | None:
-        """(id, sip_uri) of the URI with this name."""
+    async def find_origination_uri(self, name: str) -> OriginationUri | None:
         body = await self._client.request("GET", "/origination-uris")
         for obj in items(body, "origination_uris"):
             if pick(obj, "name") == name:
-                return _object_id(obj, "uri_uuid"), str(pick(obj, "sip_uri") or "")
+                return _uri(obj)
         return None
 
-    async def get_origination_uri(self, uri_id: str) -> str | None:
+    async def get_origination_uri(self, uri_id: str) -> OriginationUri | None:
         body = await self._client.request("GET", f"/origination-uris/{uri_id}", allow_404=True)
-        value = pick(body if isinstance(body, dict) else None, "sip_uri")
-        return str(value) if value else None
+        return _uri(body) if isinstance(body, dict) else None
 
     async def create_origination_uri(self, name: str, sip_uri: str) -> str:
         body = await self._client.request(

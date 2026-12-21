@@ -7,6 +7,7 @@ from typing import Any
 import httpx
 
 from sip_connect.adapters.base import PartnerAdapter, StepError
+from sip_connect.adapters.elevenlabs import ElevenLabsAdapter
 from sip_connect.adapters.retell import RetellAdapter
 from sip_connect.adapters.vapi import VapiAdapter
 from sip_connect.adapters.vobiz import VobizAdapter
@@ -15,6 +16,7 @@ from sip_connect.config import Settings
 PARTNERS: dict[str, type[PartnerAdapter]] = {
     VapiAdapter.key: VapiAdapter,
     RetellAdapter.key: RetellAdapter,
+    ElevenLabsAdapter.key: ElevenLabsAdapter,
 }
 
 
@@ -49,6 +51,15 @@ def build_partner(
             region=keys.get("region"),
             us_base=settings.vapi_api_base,
             eu_base=settings.vapi_eu_api_base,
+            timeout=settings.http_timeout,
+            transport=transport,
+        )
+    if cls is ElevenLabsAdapter:
+        return ElevenLabsAdapter(
+            api_key=_require(keys, "api_key", "ElevenLabs API key"),
+            region=keys.get("region"),
+            api_base=settings.elevenlabs_api_base,
+            residency_api_base=settings.elevenlabs_residency_api_base,
             timeout=settings.http_timeout,
             transport=transport,
         )

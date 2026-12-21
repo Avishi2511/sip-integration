@@ -496,6 +496,8 @@ class Orchestrator:
                     context["rotate_login"] = True
             if req.confirm_move_route:
                 context["confirmed_route"] = req.confirm_move_route
+            if req.transport_confirmed:
+                context["transport_confirmed"] = True
             run.context = context
             run.state = RunState.RUNNING
             run.retries += 1
@@ -616,7 +618,7 @@ class Orchestrator:
         async def delete_uri() -> bool:
             uri_id = s.get("origination_uri_id")
             if not uri_id and (found := await vobiz.find_origination_uri(ctx.name)):
-                uri_id = found[0]
+                uri_id = found.id
             if not uri_id:
                 return False
             await vobiz.delete_origination_uri(str(uri_id))

@@ -24,6 +24,8 @@ def settings(tmp_path) -> Settings:  # type: ignore[no-untyped-def]
         vapi_api_base="https://vapi.test",
         vapi_eu_api_base="https://eu.vapi.test",
         retell_api_base="https://retell.test",
+        elevenlabs_api_base="https://elevenlabs.test",
+        elevenlabs_residency_api_base="https://{region}.elevenlabs.test",
         http_timeout=2.0,
     )
 

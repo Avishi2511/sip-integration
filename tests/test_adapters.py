@@ -50,7 +50,9 @@ async def test_vobiz_numbers_balance_and_objects(settings: Settings) -> None:
     assert (await vobiz.find_trunk("t", "outbound")) == (await vobiz.get_trunk(trunk.id))
     assert await vobiz.find_trunk("t", "inbound") is None
     uri = await vobiz.create_origination_uri("u", "sip:sip.retellai.com")
-    assert await vobiz.get_origination_uri(uri) == "sip:sip.retellai.com"
+    found = await vobiz.get_origination_uri(uri)
+    assert found is not None and found.sip_uri == "sip:sip.retellai.com"
+    assert found.transport == "udp"  # inferred by Vobiz, as the fake does
     await vobiz.delete_trunk("missing")  # already gone is fine
 
 

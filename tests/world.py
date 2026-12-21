@@ -15,11 +15,13 @@ from sip_connect.orchestrator import Orchestrator, Transports
 from sip_connect.schemas import ConnectRequest
 from sip_connect.secret_store import SecretStore
 from tests.fakes import (
+    ELEVENLABS_KEY,
     NUMBER_RAW,
     RETELL_KEY,
     VAPI_KEY,
     VOBIZ_AUTH_ID,
     VOBIZ_TOKEN,
+    FakeElevenLabs,
     FakeRetell,
     FakeVapi,
     FakeVobiz,
@@ -40,7 +42,9 @@ class World:
 def world_factory(settings: Settings, sessions: SessionFactory, secret_store: SecretStore):  # type: ignore[no-untyped-def]
     def make(partner: str = "vapi") -> World:
         vobiz = FakeVobiz()
-        fake_partner = FakeVapi() if partner == "vapi" else FakeRetell()
+        fake_partner = {"vapi": FakeVapi, "retell": FakeRetell, "elevenlabs": FakeElevenLabs}[
+            partner
+        ]()
         bus = EventBus()
         orch = Orchestrator(
             settings,
@@ -62,9 +66,13 @@ def request(partner: str = "vapi", **overrides: Any) -> ConnectRequest:
         "partner": partner,
         "vobiz_auth_id": VOBIZ_AUTH_ID,
         "vobiz_auth_token": VOBIZ_TOKEN,
-        "partner_keys": {"api_key": VAPI_KEY if partner == "vapi" else RETELL_KEY},
+        "partner_keys": {
+            "api_key": {"vapi": VAPI_KEY, "retell": RETELL_KEY, "elevenlabs": ELEVENLABS_KEY}[
+                partner
+            ]
+        },
         "number": NUMBER_RAW,
-        "agent_id": "asst-1" if partner == "vapi" else "agent-1",
+        "agent_id": {"vapi": "asst-1", "retell": "agent-1", "elevenlabs": "el-agent-1"}[partner],
         "agent_name": "Front desk",
     }
     return ConnectRequest(**(body | overrides))

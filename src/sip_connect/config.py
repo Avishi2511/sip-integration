@@ -25,6 +25,9 @@ class Settings:
     vapi_api_base: str = "https://api.vapi.ai"
     vapi_eu_api_base: str = "https://api.eu.vapi.ai"
     retell_api_base: str = "https://api.retellai.com"
+    elevenlabs_api_base: str = "https://api.elevenlabs.io"
+    # Data-residency workspaces use a regional API base; {region} is eu, in, ...
+    elevenlabs_residency_api_base: str = "https://api.{region}.residency.elevenlabs.io"
     http_timeout: float = 15.0
     rate_limit: int = 10
     rate_window_seconds: int = 3600
@@ -51,6 +54,10 @@ class Settings:
                 vapi_api_base=env("VAPI_API_BASE", cls.vapi_api_base).rstrip("/"),
                 vapi_eu_api_base=env("VAPI_EU_API_BASE", cls.vapi_eu_api_base).rstrip("/"),
                 retell_api_base=env("RETELL_API_BASE", cls.retell_api_base).rstrip("/"),
+                elevenlabs_api_base=env("ELEVENLABS_API_BASE", cls.elevenlabs_api_base).rstrip("/"),
+                elevenlabs_residency_api_base=env(
+                    "ELEVENLABS_RESIDENCY_API_BASE", cls.elevenlabs_residency_api_base
+                ).rstrip("/"),
                 http_timeout=float(env("SIP_CONNECT_HTTP_TIMEOUT", str(cls.http_timeout))),
                 rate_limit=int(env("SIP_CONNECT_RATE_LIMIT", str(cls.rate_limit))),
                 rate_window_seconds=int(

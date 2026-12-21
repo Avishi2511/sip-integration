@@ -339,3 +339,14 @@ async def test_bad_number_and_region_rejected(world_factory) -> None:  # type: i
     with w.sessions.begin() as session:
         assert session.scalars(select(Run)).all() == []
     await asyncio.sleep(0)
+
+
+async def test_undo_finds_uri_by_name_after_lost_response(world_factory) -> None:  # type: ignore[no-untyped-def]
+    w = world_factory("vapi")
+    w.vobiz.lose[("POST", "/origination-uris")] = True  # created, but we never learn its ID
+    _, run = await run_to_end(w, request())
+    assert run.state == RunState.FAILED and "origination_uri_id" not in run.context
+    await w.orch.undo(run.id)
+    await w.orch.wait(run.id)
+    assert state_of(w, run.id).state == RunState.UNDONE
+    assert w.vobiz.uris == {}

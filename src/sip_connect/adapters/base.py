@@ -146,6 +146,8 @@ class PartnerAdapter(ABC):
     needs_outbound_trunk_for_inbound: bool = False
     key_fields: tuple[KeyField, ...] = ()
     regions: tuple[str, ...] = ()
+    # Transport Vobiz must use to forward calls to the partner (step 3.1).
+    inbound_transport: str = "udp"
 
     @abstractmethod
     async def aclose(self) -> None: ...
