@@ -44,11 +44,27 @@ def describe(exc: StepError | ApiError, *, step: str, partner: str) -> dict[str,
             "message": f"{partner} rejected this key.",
             "hint": "Paste a key with the listed permissions.",
         }
+    held_elsewhere = ("already in use", "already exists", "another org", "already registered")
+    if (
+        exc.side == "partner"
+        and step == "2.3"
+        and exc.status in (400, 409)
+        and any(phrase in exc.message.lower() for phrase in held_elsewhere)
+    ):
+        return base | {
+            "code": "number_registered_elsewhere",
+            "message": f"{partner} says this number is already registered in another "
+            f"{partner} account, so it can't be imported here.",
+            "hint": f"Remove it from the other {partner} account, ask {partner} support to "
+            "release it, or pick another number. A shared or recycled trial number can't be "
+            "imported until it's released.",
+        }
     if exc.side == "partner" and step == "2.3" and exc.status == 400:
         return base | {
             "code": "partner_import_rejected",
             "message": f"{partner} rejected the number import.",
-            "hint": "Numbers must be in E.164 (+ and country code). Fix and retry the step.",
+            "hint": f"Check {partner}'s message above. If it's about the number's format, "
+            "numbers must be in E.164 (+ and country code).",
         }
     if exc.status == 409 and exc.side == "vobiz":
         return base | {

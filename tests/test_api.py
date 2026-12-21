@@ -189,3 +189,20 @@ async def test_event_stream_replays_snapshot_then_live(world_factory) -> None:  
     assert json.loads((await anext(stream))[6:])["state"] == "undone"
     with pytest.raises(StopAsyncIteration):
         await anext(stream)
+
+
+def test_number_held_by_another_partner_account_is_explained() -> None:
+    from sip_connect.adapters.http import ApiError
+    from sip_connect.errors import describe
+
+    exc = ApiError(
+        side="partner",
+        method="POST",
+        path="/phone-number",
+        status=400,
+        message="Phone number +918012345678 already in use by another org.",
+    )
+    error = describe(exc, step="2.3", partner="Vapi")
+    assert error["code"] == "number_registered_elsewhere"
+    assert "another Vapi account" in error["message"]
+    assert "E.164" not in error["hint"]
