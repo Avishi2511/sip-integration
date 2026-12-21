@@ -3,14 +3,28 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#E83C00">
   <title>Connect Vobiz</title>
   <link rel="icon" href="data:,">
-  <link rel="stylesheet" href="/static/app.css">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=Geist+Mono:wght@400;500&display=swap">
+  <link rel="stylesheet" href="/static/app.css?v=2">
 </head>
 <body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="/" aria-label="Vobiz Connect home">
+        <span class="brand-word">Vobiz</span>
+        <span class="brand-tag">Connect</span>
+      </a>
+      <div class="topbar-partner" id="topbar-partner" hidden></div>
+    </div>
+  </header>
   <main id="app" aria-live="polite">
-    <p class="muted">Loading…</p>
+    <div class="loading"><span class="spinner" aria-hidden="true"></span> Loading…</div>
   </main>
-  <script src="/static/app.js"></script>
+  <footer class="foot">Your keys stay in this page's memory. They're never put in URLs, browser storage or logs.</footer>
+  <script src="/static/app.js?v=2"></script>
 </body>
 </html>

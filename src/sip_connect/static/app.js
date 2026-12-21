@@ -54,12 +54,47 @@ function sideLabel(side) {
 }
 
 function copyButton(text) {
-  return h("button", {
-    class: "link small",
+  const button = h("button", {
+    class: "copy",
     type: "button",
-    onclick: () => navigator.clipboard?.writeText(text),
+    onclick: async () => {
+      try {
+        await navigator.clipboard?.writeText(text);
+        button.textContent = "Copied";
+        button.classList.add("copied");
+        setTimeout(() => { button.textContent = "Copy"; button.classList.remove("copied"); }, 1400);
+      } catch { /* clipboard blocked: leave the label alone */ }
+    },
     "aria-label": `Copy ${text}`,
   }, "Copy");
+  return button;
+}
+
+// The three screens as a pill row: 0 Connect, 1 Progress, 2 Connected.
+function stepper(active) {
+  const labels = ["Keys and setup", "Connecting", "Live"];
+  return h("ol", { class: "stepper", "aria-label": "Progress" }, labels.map((label, i) =>
+    h("li", { class: i < active ? "done" : i === active ? "active" : "",
+      "aria-current": i === active ? "step" : null },
+      h("span", { class: "n" }, i < active ? "✓" : String(i + 1)), label)));
+}
+
+function cardHead(num, title, sub) {
+  return [h("div", { class: "card-head" }, h("span", { class: "num" }, num), h("h2", {}, title)),
+    sub ? h("p", { class: "card-sub" }, sub) : null];
+}
+
+function setCheck(el, ok, message, ...extra) {
+  el.className = `check ${ok ? "ok" : "bad"}`;
+  el.replaceChildren(h("span", { class: "ico", "aria-hidden": "true" }, ok ? "✓" : "✕"),
+    h("div", {}, message, extra));
+}
+
+function setTopbarPartner(name) {
+  const box = document.getElementById("topbar-partner");
+  if (!box || !name) return;
+  box.hidden = false;
+  box.replaceChildren(h("span", { class: "x" }, "×"), h("strong", {}, name));
 }
 
 async function api(method, path, body) {
@@ -143,16 +178,23 @@ function renderConnect() {
       oninput: (e) => onInput(e.target.value.trim()), onblur: scheduleValidate }),
   ];
   app.replaceChildren(
-    h("h1", {}, `Connect Vobiz to ${info.name}`),
-    h("p", { class: "muted" },
+    h("div", { class: "eyebrow" }, "One-click SIP connect"),
+    h("h1", {}, "Connect Vobiz to ", h("span", { class: "accent" }, info.name)),
+    h("p", { class: "lede" },
       "Paste your keys, pick a number and an agent, then press Connect. We set up both sides ",
       "and show every step as it runs."),
+    stepper(0),
     h("form", { class: "card", autocomplete: "off", onsubmit: (e) => e.preventDefault() },
-      field("vobiz-id", "Vobiz Auth ID", "text", state.keys.vobiz_auth_id,
-        (v) => { state.keys.vobiz_auth_id = v; }, state.vobizConsole),
-      field("vobiz-token", "Vobiz Auth Token", "password", state.keys.vobiz_auth_token,
-        (v) => { state.keys.vobiz_auth_token = v; }, state.vobizConsole),
+      cardHead("1", "Your keys", "We check each pair as soon as you leave the field."),
+      h("div", { class: "side-badge vobiz", style: "margin-top:14px" }, "Vobiz"),
+      h("div", { class: "grid-2" },
+        h("div", {}, field("vobiz-id", "Auth ID", "text", state.keys.vobiz_auth_id,
+          (v) => { state.keys.vobiz_auth_id = v; }, state.vobizConsole)),
+        h("div", {}, field("vobiz-token", "Auth Token", "password", state.keys.vobiz_auth_token,
+          (v) => { state.keys.vobiz_auth_token = v; }, state.vobizConsole))),
       h("div", { id: "check-0.1", class: "check pending" }),
+      h("hr", { class: "divider" }),
+      h("div", { class: "side-badge", style: "margin-top:14px" }, info.name),
       secretFields.map((f) => field(`pk-${f.name}`, f.label, f.secret ? "password" : "text",
         state.keys.partner_keys[f.name] || "", (v) => { state.keys.partner_keys[f.name] = v; },
         f.help_url)),
@@ -190,8 +232,7 @@ async function validate() {
     const check = state.validation.checks[key];
     if (!el) continue;
     if (!check) { el.className = "check pending"; el.textContent = ""; continue; }
-    el.className = `check ${check.ok ? "ok" : "bad"}`;
-    el.replaceChildren(check.message, check.hint ? h("div", { class: "small" }, check.hint) : "",
+    setCheck(el, check.ok, check.message, check.hint ? h("div", { class: "small" }, check.hint) : "",
       check.partner_message ? h("div", { class: "small mono" }, check.partner_message) : "");
   }
   renderPickers();
@@ -202,7 +243,9 @@ function renderPickers() {
   const v = state.validation;
   if (!box) return;
   if (!v || !v.checks["0.1"]?.ok || !v.checks["0.2"]?.ok) {
-    box.replaceChildren();
+    box.replaceChildren(h("div", { class: "card dim", "aria-disabled": "true" },
+      cardHead("2", "Number and agent",
+        `Unlocks once both your Vobiz and ${state.info.name} keys check out.`)));
     return;
   }
   const c = state.choices;
@@ -220,12 +263,13 @@ function renderPickers() {
   const blocked = !c.number || !c.agent_id || (preflight && !preflight.ok) || (inUse && !state.confirmMove);
 
   box.replaceChildren(h("div", { class: "card" },
+    cardHead("2", "Number and agent", "Choose which Vobiz number reaches which agent."),
     h("label", { for: "number" }, "Number"),
     h("select", { id: "number", onchange: onChange("number", true) },
       h("option", { value: "" }, "Pick a number…"),
       v.numbers.map((n) => h("option", { value: n.number, selected: n.number === c.number },
         n.free ? n.number : `${n.number} — in use: ${n.route}`))),
-    preflight ? h("div", { class: `check ${preflight.ok ? "ok" : "bad"}` }, preflight.message) : null,
+    preflight ? (() => { const el = h("div"); setCheck(el, preflight.ok, preflight.message); return el; })() : null,
     warnings.map((w) => h("div", { class: "notice warn" }, w.message,
       w.hint ? h("div", { class: "small" }, w.hint) : null,
       w.code === "number_in_use" ? h("label", { class: "check-row" },
@@ -247,21 +291,28 @@ function renderPickers() {
       h("select", { id: "region", onchange: onChange("region") },
         regionField.choices.map((r) => h("option", { value: r, selected: r === (c.region || regionField.choices[0]) },
           r.toUpperCase())))] : null,
-    h("label", { class: "check-row" },
+    h("label", { class: "toggle-row" },
       h("input", { type: "checkbox", checked: state.saveKeys,
         onchange: (e) => { state.saveKeys = e.target.checked; } }),
-      h("span", {}, "Save my keys (encrypted) for Disconnect and later changes. ",
-        h("span", { class: "muted small" }, "Off by default: keys are dropped after the run."))),
-    h("h2", {}, "What Connect will set up"),
-    renderPreview(v.plan_preview),
-    h("div", { class: "actions" },
-      h("button", { class: "primary", type: "button", disabled: blocked, onclick: connect }, "Connect"))));
+      h("span", {}, "Save my keys (encrypted) for Disconnect and later changes",
+        h("span", { class: "muted small" }, "Off by default: keys are dropped after the run.")))),
+    h("div", { class: "card" },
+      cardHead("3", "What Connect will set up", "Every object is listed here first, and Undo removes only these."),
+      h("div", { style: "margin-top:14px" }, renderPreview(v.plan_preview)),
+      h("div", { class: "actions" },
+        h("button", { class: "primary big", type: "button", disabled: blocked, onclick: connect },
+          "Connect", h("span", { "aria-hidden": "true" }, "→")),
+        blocked ? h("span", { class: "muted small" },
+          !c.number ? "Pick a number to continue." : !c.agent_id ? "Pick an agent to continue."
+            : inUse && !state.confirmMove ? "Confirm moving the number to continue." : "Fix the check above to continue.")
+          : null)));
 }
 
 function renderPreview(preview) {
   const values = { partner: state.info.name, number: state.choices.number || "your number",
     agent: state.validation.agents.find((a) => a.id === state.choices.agent_id)?.name || "your agent" };
-  const column = (side, title) => h("div", {}, h("strong", {}, title),
+  const column = (side, title) => h("div", { class: side },
+    h("span", { class: `side-badge ${side}` }, title),
     h("ul", {}, preview.filter((p) => p.side === side).map((p) => h("li", {}, fill(p.title, values)))));
   return h("div", { class: "preview" }, column("vobiz", "On Vobiz"), column("partner", `On ${state.info.name}`));
 }
@@ -347,18 +398,35 @@ function renderProgress() {
     const stepPhase = step.phase ?? Number(key[0]);
     if (stepPhase !== phase) {
       phase = stepPhase;
-      rows.push(h("div", { class: "phase" }, fill(PHASES[phase], { partner: run.partnerName })));
+      rows.push(h("div", { class: "phase" }, h("span", { class: "pn" }, String(phase)),
+        fill(PHASES[phase] || "", { partner: run.partnerName })));
     }
     rows.push(renderStep(step, key === current && run.state !== "connected" && !undoing));
   }
+  const finished = run.plan.filter((k) => ["done", "skipped"].includes(run.steps[k]?.status)).length;
+  const undoItems = Object.values(run.undo);
+  const undoDone = undoItems.filter((u) => u.status === "done").length;
+  const percent = run.state === "undone" ? 100
+    : undoing ? (undoItems.length ? Math.round((undoDone / undoItems.length) * 100) : 0)
+    : Math.round((finished / run.plan.length) * 100);
+  setTopbarPartner(run.partnerName);
   app.replaceChildren(
-    h("h1", {}, run.state === "undone" ? `Disconnected from ${run.partnerName || ""}`
-      : `Connecting Vobiz to ${run.partnerName || ""}`),
-    h("p", { class: "muted" }, run.state === "undone"
+    h("div", { class: "eyebrow" }, run.state === "undone" ? "Disconnected" : undoing ? "Undoing" : "Connecting"),
+    h("h1", {}, run.state === "undone" ? "Disconnected from " : "Connecting Vobiz to ",
+      h("span", { class: "accent" }, run.partnerName || "")),
+    h("p", { class: "lede" }, run.state === "undone"
       ? "Every object this run created was removed, on both sides. Nothing else was touched."
-      : undoing ? "Removing what this run created…" : `Step ${index} of ${run.plan.length}`),
+      : undoing ? "Removing what this run created…"
+      : "Each step runs in order. If one fails, you can retry it or undo everything."),
+    stepper(run.state === "undone" ? 0 : 1),
     undoing ? renderUndo() : "",
-    h("div", { class: "card" }, rows),
+    h("div", { class: "card" },
+      h("div", { class: "progress-head" },
+        h("h2", { style: "margin:0" }, undoing ? "Removal" : "Setup steps"),
+        h("span", { class: "count" }, undoing ? `${percent}%` : `Step ${index} of ${run.plan.length}`)),
+      h("div", { class: `bar${undoing ? " undo" : ""}`, role: "progressbar", "aria-valuenow": String(percent),
+        "aria-valuemin": "0", "aria-valuemax": "100" }, h("span", { style: `width:${percent}%` })),
+      rows),
     h("div", { id: "action-error" }),
     h("div", { class: "actions" },
       run.state === "undone"
@@ -379,8 +447,8 @@ function renderStep(step, isCurrent) {
     ? h("a", { href: obj.console_link, target: "_blank", rel: "noopener", class: "small" },
         `Open in ${sideLabel(obj.side)}`)
     : h("span", { class: "side" }, sideLabel(step.side));
-  const header = isCurrent || failed ? `${step.step} ${step.status_line}` : `${step.step} ${
-    status === "done" ? step.status_line || step.title : step.title}`;
+  const header = [h("span", { class: "num" }, step.step), isCurrent || failed ? step.status_line
+    : status === "done" ? step.status_line || step.title : step.title];
 
   const details = [];
   if ((status === "done" || status === "skipped") && (obj || step.note)) {
@@ -404,7 +472,7 @@ function renderStep(step, isCurrent) {
   return h("div", { class: classes },
     h("span", { class: "dot", "aria-hidden": "true" }),
     h("div", {}, h("div", { class: "title" }, header), details),
-    isCurrent && status === "running" ? h("span", { class: "side" }, "Happening now") : link);
+    isCurrent && status === "running" ? h("span", { class: "side now" }, "Happening now") : link);
 }
 
 function renderConsoleAction(step) {
@@ -497,21 +565,29 @@ async function showConnected() {
     return;
   }
   state.summary = summary;
-  const card = (side, title) => h("div", { class: "card" }, h("h2", {}, title),
+  const card = (side, title) => h("div", { class: "card" },
+    h("div", { class: `side-badge ${side}`, style: "margin-bottom:10px" }, title),
     h("ul", { class: "objects" }, summary.objects[side].map((o) => h("li", {},
-      h("div", {}, h("div", {}, o.type), h("div", { class: "muted small" }, o.label)),
-      h("div", { class: "id" }, h("code", {}, o.id), copyButton(o.id),
-        o.console_link ? h("a", { href: o.console_link, target: "_blank", rel: "noopener", class: "small" }, "Open") : null)))));
+      h("div", {}, h("div", { class: "type" }, o.type), h("div", { class: "muted small" }, o.label)),
+      h("div", { class: "id" }, h("code", { title: o.id }, o.id), copyButton(o.id),
+        o.console_link ? h("a", { href: o.console_link, target: "_blank", rel: "noopener" }, "Open ↗") : null)))));
+  setTopbarPartner(summary.partner_name);
   app.replaceChildren(
-    h("h1", {}, `Connected: ${summary.number} ↔ ${summary.agent_name || summary.agent_id}`),
-    h("p", { class: "muted" }, `Vobiz and ${summary.partner_name} match on both sides.`),
+    h("span", { class: "live-pill" }, "Live"),
+    h("div", { class: "success-hero" },
+      h("span", { class: "badge", "aria-hidden": "true" }, "✓"),
+      h("div", {},
+        h("h1", {}, summary.number, h("span", { class: "accent" }, " ↔ "), summary.agent_name || summary.agent_id),
+        h("p", {}, `Vobiz and ${summary.partner_name} match on both sides.`))),
+    stepper(2),
     h("div", { class: "card paths" }, h("h2", {}, "Call paths"), summary.call_paths.map((p) => h("p", {}, p))),
-    card("vobiz", "On Vobiz"),
-    card("partner", `On ${summary.partner_name}`),
+    h("div", { class: "objects-grid" },
+      card("vobiz", "On Vobiz"),
+      card("partner", `On ${summary.partner_name}`)),
     h("div", { id: "test-call-status" }),
     h("div", { id: "action-error" }),
     h("div", { class: "actions" },
-      h("button", { class: "primary", type: "button", onclick: openTestCall }, "Test call"),
+      h("button", { class: "primary big", type: "button", onclick: openTestCall }, "Place a test call"),
       h("button", { type: "button", onclick: downloadSummary }, "Download summary (JSON)"),
       h("span", { class: "spacer" }),
       h("button", { class: "danger", type: "button", onclick: confirmDisconnect }, "Disconnect")),
@@ -590,7 +666,7 @@ function confirmDisconnect() {
     h("p", { class: "small" }, "This removes these objects, which this flow created. Nothing else is touched."),
     list("vobiz", "On Vobiz"), list("partner", `On ${s.partner_name}`),
     h("div", { class: "actions" },
-      h("button", { class: "danger", type: "button", onclick: async () => {
+      h("button", { class: "danger solid", type: "button", onclick: async () => {
         dialog.close(); dialog.remove();
         try {
           const done = await withKeys((keys) => api("DELETE", `/connections/${s.connection_id}`, keys));
@@ -614,6 +690,8 @@ async function start() {
     app.replaceChildren(h("div", { class: "notice bad" }, `${state.partner} isn't supported yet.`));
     return;
   }
+  setTopbarPartner(state.info.name);
+  document.title = `Connect Vobiz to ${state.info.name}`;
   const runId = new URLSearchParams(location.hash.slice(1)).get("run");
   if (runId) openRun(runId); else renderConnect();
 }
