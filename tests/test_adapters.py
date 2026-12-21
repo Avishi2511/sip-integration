@@ -6,6 +6,7 @@ from sip_connect.adapters.base import PartnerContext, StepError
 from sip_connect.adapters.registry import build_partner, build_vobiz
 from sip_connect.adapters.retell import RetellAdapter
 from sip_connect.adapters.vapi import VapiAdapter
+from sip_connect.adapters.vobiz import same_sip_target, sip_username
 from sip_connect.config import Settings
 from sip_connect.steps import Direction
 from tests.conftest import VOBIZ_IPS
@@ -44,6 +45,7 @@ async def test_vobiz_numbers_balance_and_objects(settings: Settings) -> None:
     assert await vobiz.get_balance() == 50.0
 
     cred = await vobiz.create_credential("u1", "pw")
+    assert sip_username("vobiz-connect-x-1") == "vobiz_connect_x_1"
     assert await vobiz.find_credential("u1") == cred
     trunk = await vobiz.create_trunk("t", "outbound", credential_uuid=cred)
     assert trunk.domain == f"{trunk.id}.sip.vobiz.ai" and trunk.credential_uuid == cred
@@ -53,7 +55,12 @@ async def test_vobiz_numbers_balance_and_objects(settings: Settings) -> None:
     found = await vobiz.get_origination_uri(uri)
     assert found is not None and found.sip_uri == "sip:sip.retellai.com"
     assert found.transport == "udp"  # inferred by Vobiz, as the fake does
+    assert same_sip_target("sip.retellai.com", "sip:sip.retellai.com")
     await vobiz.delete_trunk("missing")  # already gone is fine
+
+    await vobiz.assign_number(NUMBER, trunk.id)
+    [request] = [r for r in fake.raw_paths if r.endswith("/assign")]
+    assert "/numbers/%2B" in request  # the + must be URL-encoded
 
 
 async def test_vapi_happy_path_both_directions(settings: Settings) -> None:

@@ -26,6 +26,7 @@ class _Fake:
         self.fail: dict[tuple[str, str], int] = {}
         self.lose: dict[tuple[str, str], bool] = {}
         self.requests: list[tuple[str, str, Any]] = []
+        self.raw_paths: list[str] = []
         self._ids = itertools.count(1)
 
     def new_id(self, prefix: str) -> str:
@@ -39,6 +40,7 @@ class _Fake:
         path = self.local_path(request)
         method = request.method
         self.requests.append((method, path, body))
+        self.raw_paths.append(request.url.raw_path.decode())
         key = (method, path)
         if not self.authorized(request):
             return httpx.Response(401, json={"message": "unauthorized"})
@@ -112,55 +114,84 @@ class FakeVobiz(_Fake):
             for n in listed:
                 n.pop("number", None)
             return httpx.Response(200, json={"items": listed, "page": 1, "total": len(listed)})
-        if m := re.fullmatch(r"/numbers/(?:\+|%2B)?(\d+)/(assign|unassign)", path):
+        if m := re.fullmatch(r"/numbers/(?:\+|%2B)(\d+)/assign", path):
             num = self.numbers.get(m[1])
             if num is None:
                 return _not_found()
-            num["trunk_group_id"] = body["trunk_group_id"] if m[2] == "assign" else None
+            num["trunk_group_id"] = body["trunk_group_id"] if method == "POST" else None
             num["application_id"] = None
-            return httpx.Response(200, json={"message": "ok"})
+            return httpx.Response(204)
         if (method, path) == ("GET", "/cdr/recent"):
-            return httpx.Response(200, json={"objects": self.cdrs})
-        for collection, store, prefix, id_key in (
-            ("credentials", self.credentials, "cred-", "credential_uuid"),
-            ("trunks", self.trunks, "", "trunk_id"),
-            ("origination-uris", self.uris, "uri-", "uri_uuid"),
+            return httpx.Response(200, json={"account_id": VOBIZ_AUTH_ID, "data": self.cdrs})
+        # Shaped like the live API (OpenAPI spec + a live account, Dec 2026).
+        lists = {"/trunks/credentials": self.credentials, "/trunks/origination-uris": self.uris}
+        if method == "GET" and path in lists:
+            return _page(list(lists[path].values()))
+        if (method, path) == ("GET", "/trunks"):
+            return _page(list(self.trunks.values()))
+        if (method, path) == ("POST", "/credentials"):
+            if not re.fullmatch(r"\w+", body["username"]) or "-" in body["username"]:
+                return httpx.Response(400, json={"error": "invalid username", "code": 400})
+            if any(c["username"] == body["username"] for c in self.credentials.values()):
+                return httpx.Response(409, json={"error": "Username already exists", "code": 409})
+            cred_id = self.new_id("cred-")
+            obj = {"id": cred_id, "username": body["username"], "password": "<redacted>"}
+            self.credentials[cred_id] = obj
+            return httpx.Response(201, json=obj)
+        if (method, path) == ("POST", "/origination-uris"):
+            uri_id = self.new_id("uri-")
+            # Create can't set the transport; Vobiz infers one.
+            obj = {
+                "id": uri_id,
+                "uri": body["sip_uri"],
+                "description": body["name"],
+                "priority": body["priority"],
+                "transport": "udp",
+            }
+            self.uris[uri_id] = obj
+            return httpx.Response(201, json=obj)
+        if (method, path) == ("POST", "/trunks"):
+            trunk_id = self.new_id("tr")
+            obj = {"trunk_id": trunk_id, "trunk_domain": f"{trunk_id}.sip.vobiz.ai", **body}
+            if self.ignore_trunk_attach:
+                obj.pop("credential_uuid", None)
+                obj.pop("primary_uri_uuid", None)
+            self.trunks[trunk_id] = obj
+            return httpx.Response(201, json=obj)
+        for collection, store in (
+            ("credentials", self.credentials),
+            ("origination-uris", self.uris),
+            ("trunks", self.trunks),
         ):
-            if path == f"/{collection}":
-                if method == "GET":
-                    return httpx.Response(200, json={"objects": list(store.values())})
-                if collection == "credentials" and any(
-                    c["username"] == body["username"] for c in store.values()
-                ):
-                    return httpx.Response(409, json={"message": "username exists"})
-                obj_id = self.new_id(prefix or "tr")
-                obj = {id_key: obj_id, **body}
+            m = re.fullmatch(rf"/{collection}/([\w-]+)", path)
+            if not m:
+                continue
+            if method == "GET" and collection != "trunks":
+                # No single-object GET exists for these on the live API.
+                return httpx.Response(400, json={"error": "account ID required in path"})
+            obj = store.get(m[1])
+            if obj is None:
+                return _not_found()
+            if method == "GET":
+                return httpx.Response(200, json=obj)
+            if method == "DELETE":
+                if collection == "trunks" and m[1] in self.active_calls_on:
+                    self.active_calls_on.discard(m[1])  # calls end after one refusal
+                    return httpx.Response(409, json={"error": "Trunk has active calls"})
+                del store[m[1]]
+                return httpx.Response(204)
+            if method == "PUT":
                 if collection == "credentials":
-                    obj["password"] = "*****"  # Vobiz returns it redacted
-                if collection == "origination-uris":
-                    obj["transport"] = "udp"  # create can't set it; Vobiz infers one
-                if collection == "trunks":
-                    obj["trunk_domain"] = f"{obj_id}.sip.vobiz.ai"
-                    if self.ignore_trunk_attach:
-                        obj.pop("credential_uuid", None)
-                        obj.pop("primary_uri_uuid", None)
-                store[obj_id] = obj
-                return httpx.Response(201, json=obj)
-            if m := re.fullmatch(rf"/{collection}/([\w-]+)", path):
-                obj = store.get(m[1])
-                if obj is None:
-                    return _not_found()
-                if method == "GET":
-                    return httpx.Response(200, json=obj)
-                if method == "DELETE":
-                    if collection == "trunks" and m[1] in self.active_calls_on:
-                        self.active_calls_on.discard(m[1])  # calls end after one refusal
-                        return httpx.Response(409, json={"message": "active calls"})
-                    del store[m[1]]
-                    return httpx.Response(204)
-                obj.update(body)
+                    return httpx.Response(200, json=obj)  # password is write-only
+                obj.update({k: v for k, v in body.items() if k not in ("uri", "sip_uri")})
                 return httpx.Response(200, json=obj)
         return _not_found()
+
+
+def _page(objects: list[dict[str, Any]]) -> httpx.Response:
+    return httpx.Response(
+        200, json={"meta": {"limit": 100, "offset": 0, "total": len(objects)}, "objects": objects}
+    )
 
 
 class FakeVapi(_Fake):

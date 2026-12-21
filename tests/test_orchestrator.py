@@ -35,7 +35,7 @@ async def test_vapi_both_directions_connects_end_to_end(world_factory) -> None: 
     # Vobiz side: login attached to the outbound trunk, URI to the partner, number linked last.
     assert w.vobiz.trunks[ctx["outbound_trunk_id"]]["credential_uuid"] == ctx["credential_uuid"]
     cred_id = ctx["partner_trunk_id"]
-    assert w.vobiz.uris[ctx["origination_uri_id"]]["sip_uri"] == f"sip:{cred_id}.sip.vapi.ai"
+    assert w.vobiz.uris[ctx["origination_uri_id"]]["uri"] == f"sip:{cred_id}.sip.vapi.ai"
     inbound = w.vobiz.trunks[ctx["inbound_trunk_id"]]
     assert inbound["primary_uri_uuid"] == ctx["origination_uri_id"]
     assert w.vobiz.numbers[NUMBER_RAW]["trunk_group_id"] == ctx["inbound_trunk_id"]
@@ -68,7 +68,7 @@ async def test_retell_inbound_keeps_outbound_trunk(world_factory) -> None:  # ty
     stored = w.partner.numbers[NUMBER]
     assert stored["termination_uri"] == run.context["trunk_domain"]
     assert stored["outbound_agents"] == []
-    assert w.vobiz.uris[run.context["origination_uri_id"]]["sip_uri"] == "sip:sip.retellai.com"
+    assert w.vobiz.uris[run.context["origination_uri_id"]]["uri"] == "sip:sip.retellai.com"
 
 
 async def test_outbound_only_builds_no_inbound_path(world_factory) -> None:  # type: ignore[no-untyped-def]
@@ -137,9 +137,9 @@ async def test_undo_removes_everything_in_reverse_order(world_factory) -> None: 
     assert w.vobiz.credentials == {} and w.vobiz.trunks == {} and w.vobiz.uris == {}
     assert w.partner.credentials == {} and w.partner.numbers == {}
     assert w.vobiz.numbers[NUMBER_RAW]["trunk_group_id"] is None
-    vobiz_undo = [p for _, p in w.vobiz.writes()[before_vobiz:]]
-    assert vobiz_undo[0] == f"/numbers/+{NUMBER_RAW}/unassign"  # number first
-    assert vobiz_undo[-1].startswith("/credentials/")  # login last
+    vobiz_undo = w.vobiz.writes()[before_vobiz:]
+    assert vobiz_undo[0] == ("DELETE", f"/numbers/+{NUMBER_RAW}/assign")  # number first
+    assert vobiz_undo[-1][1].startswith("/credentials/")  # login last
     with w.sessions.begin() as session:
         assert session.get(Connection, conn.id).state == "removed"  # type: ignore[union-attr]
     assert w.secrets.get(keys_secret_id(conn.id)) is None
@@ -157,7 +157,7 @@ async def test_undo_after_failure_leaves_other_objects_alone(world_factory) -> N
     assert list(w.vobiz.credentials) == ["other"]
     assert w.vobiz.trunks == {} and w.partner.credentials == {}
     # The number was never linked, so it was never touched.
-    assert ("POST", f"/numbers/{NUMBER_RAW}/unassign") not in w.vobiz.writes()
+    assert ("DELETE", f"/numbers/+{NUMBER_RAW}/assign") not in w.vobiz.writes()
 
 
 async def test_disconnect_needs_keys_when_not_saved_and_waits_for_calls(world_factory) -> None:  # type: ignore[no-untyped-def]
@@ -190,15 +190,32 @@ async def test_number_on_another_route_needs_explicit_yes(world_factory) -> None
     assert w.vobiz.numbers["918099999999"]["trunk_group_id"] == run.context["inbound_trunk_id"]
 
 
-async def test_cross_check_catches_unattached_trunk_login(world_factory) -> None:  # type: ignore[no-untyped-def]
+async def test_trunk_attachments_are_put_when_create_ignores_them(world_factory) -> None:  # type: ignore[no-untyped-def]
+    """PRD risk: trunk create may not attach the login or URI; a PUT does it afterwards."""
     w = world_factory("vapi")
     w.vobiz.ignore_trunk_attach = True
     _, run = await run_to_end(w, request())
+    assert run.state == RunState.CONNECTED
+    ctx = run.context
+    assert ("PUT", f"/trunks/{ctx['outbound_trunk_id']}") in w.vobiz.writes()
+    assert w.vobiz.trunks[ctx["outbound_trunk_id"]]["credential_uuid"] == ctx["credential_uuid"]
+    inbound = w.vobiz.trunks[ctx["inbound_trunk_id"]]
+    assert inbound["primary_uri_uuid"] == ctx["origination_uri_id"]
+
+
+async def test_cross_check_catches_login_detached_later(world_factory) -> None:  # type: ignore[no-untyped-def]
+    w = world_factory("vapi")
+    w.partner.fail[("POST", "/phone-number")] = 400
+    _, run = await run_to_end(w, request())
+    w.vobiz.trunks[run.context["outbound_trunk_id"]].pop("credential_uuid")  # changed in Console
+    w.partner.fail.clear()
+    w.orch.retry(run.id, RetryRequest())
+    await w.orch.wait(run.id)
+    run = state_of(w, run.id)
     assert run.state == RunState.FAILED and run.current_step == "4.1"
     [failed] = [e for e in w.orch.snapshot(run.id) if e.get("status") == "failed"]
     fields = {d["field"]: d for d in failed["error"]["details"]}
     assert fields["outbound trunk login"]["fix_step"] == "1.2"
-    assert fields["inbound trunk Primary URI"]["actual"] == "none"
 
 
 async def test_retry_from_step_is_limited_to_earlier_steps(world_factory) -> None:  # type: ignore[no-untyped-def]
@@ -212,7 +229,7 @@ async def test_retry_from_step_is_limited_to_earlier_steps(world_factory) -> Non
     run = state_of(w, run.id)
     assert run.state == RunState.CONNECTED
     # Re-running 1.1 rotated the login and 2.1 carried it to Vapi (one credential each side).
-    assert ("POST", f"/credentials/{run.context['credential_uuid']}") in w.vobiz.writes()
+    assert ("PUT", f"/credentials/{run.context['credential_uuid']}") in w.vobiz.writes()
     assert len(w.partner.credentials) == 1
 
 

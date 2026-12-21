@@ -23,7 +23,7 @@ from sip_connect import analytics
 from sip_connect.adapters.base import PartnerAdapter, PartnerContext, StepError
 from sip_connect.adapters.http import ApiError, CallRecord, current_calls, pick
 from sip_connect.adapters.registry import build_partner, build_vobiz, partner_class
-from sip_connect.adapters.vobiz import VobizAdapter
+from sip_connect.adapters.vobiz import VobizAdapter, sip_username
 from sip_connect.config import Settings
 from sip_connect.db import SessionFactory, as_utc
 from sip_connect.errors import describe, describe_test_call
@@ -637,7 +637,7 @@ class Orchestrator:
 
         async def delete_login() -> bool:
             cred_id = s.get("credential_uuid") or await vobiz.find_credential(
-                str(s.get("sip_username") or ctx.name)
+                str(s.get("sip_username") or sip_username(ctx.name))
             )
             if not cred_id:
                 return False

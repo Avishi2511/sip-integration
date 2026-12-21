@@ -1,26 +1,28 @@
 """Vobiz REST adapter: credentials, trunks, origination URIs, numbers and CDRs.
 
-Paths named in the PRD: GET /numbers, POST /credentials, POST /trunks, POST /origination-uris,
-POST /numbers/{number}/assign, GET /cdr/recent, all under /Account/{auth_id}.
+Written to the Vobiz OpenAPI spec (https://www.vobiz.ai/openapi.json) and checked against a live
+account (Dec 2026). All paths are under /Account/{auth_id}; auth is X-Auth-ID / X-Auth-Token.
 
-Assumptions not given by the PRD, kept here so a contract test can pin them down:
-  * Auth is the X-Auth-ID / X-Auth-Token header pair.
-  * Each collection is listed with GET on the collection path, and read, updated (POST) and
-    deleted (DELETE) at /{collection}/{id}.
-  * Confirmed against the live API (Dec 2026): GET /numbers returns {"items": [...]} with the
-    number in `e164`; GET /balance returns {"balances": [...]}; GET /trunks returns
-    {"objects": [...]} with trunk_id, trunk_domain, credential_uuid, primary_uri_uuid.
-  * A number is unlinked with POST /numbers/{number}/unassign.
-  * Response field names vary, so they are read through `pick` with the likely spellings.
-  * Console links use VOBIZ_CONSOLE_BASE with the collection name as the path.
-Open PRD risk: trunk create may not attach credential_uuid / primary_uri_uuid. We pass both on
-create (per the OpenAPI schema) and the 4.1 cross-check reads them back.
+  * Numbers: GET /numbers -> {"items": [{"e164", "trunk_group_id", ...}]}.
+    POST /numbers/{e164}/assign {trunk_group_id} links a number; DELETE on the same path unlinks
+    it. The number goes in the path URL-encoded (%2B for +).
+  * Balance: GET /balance -> {"balances": [{"available_balance", ...}]}.
+  * Credentials: POST /credentials, PUT|DELETE /credentials/{id}; listed account-wide at
+    GET /trunks/credentials. There is no GET for one credential. Usernames allow only letters,
+    digits and underscores.
+  * Origination URIs: POST /origination-uris, PUT|DELETE /origination-uris/{id}; listed at
+    GET /trunks/origination-uris, with the target in `uri` and the name in `description`. There is
+    no GET for one URI, and neither create nor update can set the target's transport or change
+    the target, so a changed target means delete and re-create.
+  * Trunks: GET|POST /trunks ({"meta", "objects"}, limit/offset), GET|PUT|DELETE /trunks/{id}.
+    PUT attaches credential_uuid / primary_uri_uuid when create didn't (PRD risk).
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 
@@ -58,9 +60,26 @@ def _uri(obj: dict[str, Any]) -> OriginationUri:
     transport = pick(obj, "transport")
     return OriginationUri(
         id=_object_id(obj, "uri_uuid"),
-        sip_uri=str(pick(obj, "sip_uri") or ""),
+        sip_uri=str(pick(obj, "uri", "sip_uri") or ""),
         transport=str(transport).lower() if transport else None,
     )
+
+
+def same_sip_target(a: str | None, b: str | None) -> bool:
+    """Vobiz may store a URI with or without the sip: scheme; compare the targets."""
+
+    def norm(v: str | None) -> str:
+        v = (v or "").strip().lower()
+        for scheme in ("sips:", "sip:"):
+            v = v.removeprefix(scheme)
+        return v
+
+    return norm(a) == norm(b)
+
+
+def sip_username(name: str) -> str:
+    """Vobiz SIP usernames allow only letters, digits and underscores."""
+    return "".join(c if c.isalnum() else "_" for c in name)
 
 
 @dataclass(frozen=True)
@@ -158,21 +177,39 @@ class VobizAdapter:
         except (TypeError, ValueError):
             return None
 
-    async def assign_number(self, number_raw: str, trunk_group_id: str) -> None:
+    @staticmethod
+    def _number_path(number: str) -> str:
+        e164 = number if number.startswith("+") else f"+{number}"
+        return f"/numbers/{quote(e164, safe='')}/assign"
+
+    async def assign_number(self, number: str, trunk_group_id: str) -> None:
         await self._client.request(
-            "POST", f"/numbers/{number_raw}/assign", json={"trunk_group_id": trunk_group_id}
+            "POST", self._number_path(number), json={"trunk_group_id": trunk_group_id}
         )
 
-    async def unassign_number(self, number_raw: str) -> None:
-        await self._client.request("POST", f"/numbers/{number_raw}/unassign", allow_404=True)
+    async def unassign_number(self, number: str) -> None:
+        await self._client.request("DELETE", self._number_path(number), allow_404=True)
 
     async def recent_cdrs(self) -> list[dict[str, Any]]:
-        return items(await self._client.request("GET", "/cdr/recent"), "cdrs")
+        return items(await self._client.request("GET", "/cdr/recent"), "data", "cdrs")
+
+    async def _list_all(self, path: str) -> list[dict[str, Any]]:
+        """Collections paged with limit/offset and a {"meta": {"total"}, "objects"} envelope."""
+        out: list[dict[str, Any]] = []
+        offset = 0
+        while True:
+            body = await self._client.request("GET", path, params={"limit": 100, "offset": offset})
+            page = items(body, "objects")
+            out += page
+            total = pick(pick(body, "meta") if isinstance(body, dict) else None, "total")
+            offset += len(page)
+            if not page or total is None or offset >= int(total):
+                return out
 
     # Credentials --------------------------------------------------------------------------
 
     async def find_credential(self, username: str) -> str | None:
-        for obj in items(await self._client.request("GET", "/credentials"), "credentials"):
+        for obj in await self._list_all("/trunks/credentials"):
             if pick(obj, "username") == username:
                 return _object_id(obj, "credential_uuid")
         return None
@@ -185,7 +222,7 @@ class VobizAdapter:
 
     async def update_credential_password(self, credential_id: str, password: str) -> None:
         await self._client.request(
-            "POST", f"/credentials/{credential_id}", json={"password": password}
+            "PUT", f"/credentials/{credential_id}", json={"password": password}
         )
 
     async def delete_credential(self, credential_id: str) -> None:
@@ -194,7 +231,7 @@ class VobizAdapter:
     # Trunks -------------------------------------------------------------------------------
 
     async def find_trunk(self, name: str, direction: str) -> VobizTrunk | None:
-        for obj in items(await self._client.request("GET", "/trunks"), "trunks"):
+        for obj in await self._list_all("/trunks"):
             trunk = _trunk(obj)
             if trunk.name == name and trunk.direction in (direction, None):
                 return trunk
@@ -219,15 +256,33 @@ class VobizAdapter:
             payload["primary_uri_uuid"] = primary_uri_uuid
         body = await self._client.request("POST", "/trunks", json=payload)
         trunk = _trunk(body or {})
-        # Some create responses omit the attached IDs; we know what we sent.
-        return VobizTrunk(
-            id=trunk.id,
-            name=name,
-            direction=direction,
-            domain=trunk.domain,
-            credential_uuid=trunk.credential_uuid or credential_uuid,
-            primary_uri_uuid=trunk.primary_uri_uuid or primary_uri_uuid,
+        return (
+            await self.attach_to_trunk(
+                trunk.id, credential_uuid=credential_uuid, primary_uri_uuid=primary_uri_uuid
+            )
+            or trunk
         )
+
+    async def attach_to_trunk(
+        self,
+        trunk_id: str,
+        *,
+        credential_uuid: str | None = None,
+        primary_uri_uuid: str | None = None,
+    ) -> VobizTrunk | None:
+        """Read the trunk back and PUT whichever attachment didn't stick (PRD risk)."""
+        trunk = await self.get_trunk(trunk_id)
+        if trunk is None:
+            return None
+        fix: dict[str, str] = {}
+        if credential_uuid and trunk.credential_uuid != credential_uuid:
+            fix["credential_uuid"] = credential_uuid
+        if primary_uri_uuid and trunk.primary_uri_uuid != primary_uri_uuid:
+            fix["primary_uri_uuid"] = primary_uri_uuid
+        if fix:
+            await self._client.request("PUT", f"/trunks/{trunk_id}", json=fix)
+            trunk = await self.get_trunk(trunk_id)
+        return trunk
 
     async def delete_trunk(self, trunk_id: str) -> None:
         await self._client.request("DELETE", f"/trunks/{trunk_id}", allow_404=True)
@@ -235,24 +290,33 @@ class VobizAdapter:
     # Origination URIs ---------------------------------------------------------------------
 
     async def find_origination_uri(self, name: str) -> OriginationUri | None:
-        body = await self._client.request("GET", "/origination-uris")
-        for obj in items(body, "origination_uris"):
-            if pick(obj, "name") == name:
+        for obj in await self._list_all("/trunks/origination-uris"):
+            if pick(obj, "description", "name") == name:
                 return _uri(obj)
         return None
 
     async def get_origination_uri(self, uri_id: str) -> OriginationUri | None:
-        body = await self._client.request("GET", f"/origination-uris/{uri_id}", allow_404=True)
-        return _uri(body) if isinstance(body, dict) else None
+        """There is no GET for one URI, so it is found in the list."""
+        for obj in await self._list_all("/trunks/origination-uris"):
+            if str(pick(obj, "id", "uri_uuid")) == uri_id:
+                return _uri(obj)
+        return None
 
     async def create_origination_uri(self, name: str, sip_uri: str) -> str:
+        # The spec's create body is name/sip_uri/priority; its object (and a docs page) use
+        # uri/description. Send both spellings so either reading works.
         body = await self._client.request(
-            "POST", "/origination-uris", json={"name": name, "sip_uri": sip_uri, "priority": 1}
+            "POST",
+            "/origination-uris",
+            json={
+                "name": name,
+                "description": name,
+                "sip_uri": sip_uri,
+                "uri": sip_uri,
+                "priority": 1,
+            },
         )
         return _object_id(body, "uri_uuid")
-
-    async def update_origination_uri(self, uri_id: str, sip_uri: str) -> None:
-        await self._client.request("POST", f"/origination-uris/{uri_id}", json={"sip_uri": sip_uri})
 
     async def delete_origination_uri(self, uri_id: str) -> None:
         await self._client.request("DELETE", f"/origination-uris/{uri_id}", allow_404=True)

@@ -19,7 +19,12 @@ from sip_connect.adapters.base import (
     StepOutcome,
 )
 from sip_connect.adapters.http import ApiError
-from sip_connect.adapters.vobiz import OriginationUri, VobizAdapter
+from sip_connect.adapters.vobiz import (
+    OriginationUri,
+    VobizAdapter,
+    same_sip_target,
+    sip_username,
+)
 from sip_connect.formats import bare_host, sip_uri
 from sip_connect.secret_store import RETRY_WINDOW, SecretStore, sip_password_secret_id
 from sip_connect.security import generate_sip_password
@@ -75,7 +80,7 @@ class StepRunner:
     # Phase 1 ------------------------------------------------------------------------------
 
     async def create_sip_login(self) -> StepOutcome:
-        username = str(self.state.get("sip_username") or self.ctx.name)
+        username = str(self.state.get("sip_username") or sip_username(self.ctx.name))
         rotate = bool(self.state.pop("rotate_login", False))
         cred_id = self.state.get("credential_uuid") or await self.vobiz.find_credential(username)
         reused = cred_id is not None
@@ -90,7 +95,7 @@ class StepRunner:
                 cred_id = await self.vobiz.find_credential(username)
                 if cred_id is None:
                     # The username is taken by an object that isn't ours: pick a new one.
-                    username = f"{self.ctx.name}-{secrets.token_hex(2)}"
+                    username = f"{sip_username(self.ctx.name)}_{secrets.token_hex(2)}"
                     cred_id = await self.vobiz.create_credential(username, password)
                 else:
                     # Ours, but its password isn't the one we just generated.
@@ -129,6 +134,11 @@ class StepRunner:
             trunk = await self.vobiz.create_trunk(
                 self.ctx.name, "outbound", credential_uuid=str(credential_uuid)
             )
+        else:
+            trunk = (
+                await self.vobiz.attach_to_trunk(trunk.id, credential_uuid=str(credential_uuid))
+                or trunk
+            )
         self.state.update(outbound_trunk_id=trunk.id, trunk_domain=trunk.domain)
         return StepOutcome(
             object=CreatedObject(
@@ -164,13 +174,16 @@ class StepRunner:
             current = await self.vobiz.get_origination_uri(str(uri_id))
         if current is None:
             current = await self.vobiz.find_origination_uri(self.ctx.name)
+        if current is not None and not same_sip_target(current.sip_uri, uri):
+            # Vobiz can't change a URI's target: replace it (3.2 re-points the trunk).
+            await self.vobiz.delete_origination_uri(current.id)
+            current = None
         reused = current is not None
         if current is None:
             uri_id = await self.vobiz.create_origination_uri(self.ctx.name, uri)
+            current = await self.vobiz.get_origination_uri(uri_id)
         else:
             uri_id = current.id
-            if current.sip_uri != uri:
-                await self.vobiz.update_origination_uri(uri_id, uri)
         link = self.vobiz.console_link("origination-uris", str(uri_id))
         self.state.update(origination_uri_id=str(uri_id), origination_uri=uri)
         note = self._check_uri_transport(current, uri, link)
@@ -224,6 +237,10 @@ class StepRunner:
         if trunk is None:
             trunk = await self.vobiz.create_trunk(
                 self.ctx.name, "inbound", primary_uri_uuid=str(uri_id)
+            )
+        else:
+            trunk = (
+                await self.vobiz.attach_to_trunk(trunk.id, primary_uri_uuid=str(uri_id)) or trunk
             )
         self.state["inbound_trunk_id"] = trunk.id
         return StepOutcome(
@@ -321,7 +338,7 @@ class StepRunner:
                 )
         if "3.1" in self.plan:
             uri = await self.vobiz.get_origination_uri(str(s.get("origination_uri_id")))
-            if uri is None or uri.sip_uri != s.get("origination_uri"):
+            if uri is None or not same_sip_target(uri.sip_uri, str(s.get("origination_uri") or "")):
                 found.append(
                     Mismatch(
                         "vobiz",
