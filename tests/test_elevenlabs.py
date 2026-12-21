@@ -207,3 +207,12 @@ async def test_disconnect_removes_both_sides(world_factory) -> None:  # type: ig
     await w.orch.wait(run.id)
     assert state_of(w, run.id).state == RunState.UNDONE
     assert w.partner.numbers == {} and w.vobiz.trunks == {} and w.vobiz.uris == {}
+
+
+async def test_number_registered_in_another_account_is_explained(settings: Settings) -> None:
+    fake = FakeElevenLabs()
+    fake.fail[("POST", "/v1/convai/phone-numbers")] = 409
+    with pytest.raises(StepError) as info:
+        await _adapter(settings, fake).import_number(_ctx())
+    assert info.value.code == "number_registered_elsewhere"
+    assert "outside this workspace" in info.value.message

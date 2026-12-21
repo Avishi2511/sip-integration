@@ -149,7 +149,21 @@ class ElevenLabsAdapter(PartnerAdapter):
             }
             if ctx.outbound:
                 body["outbound_trunk_config"] = self._outbound_config(ctx)
-            created = await self._client.request("POST", "/v1/convai/phone-numbers", json=body)
+            try:
+                created = await self._client.request("POST", "/v1/convai/phone-numbers", json=body)
+            except ApiError as exc:
+                if exc.status != 409:
+                    raise
+                # Not in this workspace (we looked first), yet ElevenLabs has it: another
+                # workspace or account holds the number, e.g. a previous owner of a recycled DID.
+                raise StepError(
+                    "number_registered_elsewhere",
+                    f"{ctx.number_e164} is already registered on ElevenLabs outside this "
+                    "workspace, so ElevenLabs won't import it again.",
+                    "Remove it from the other ElevenLabs workspace or account. If you don't know "
+                    "of one, ask ElevenLabs support to release it (quote the request ID under "
+                    "Show the API call), or pick another number.",
+                ) from exc
             number_id, reused = str(pick(created, "phone_number_id", "id")), False
         ctx.state["partner_number_id"] = number_id
         return StepOutcome(
