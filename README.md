@@ -70,3 +70,12 @@ uv run pytest                                   # fakes of Vobiz, Vapi and Retel
 uv run ruff check . && uv run ruff format --check .
 uv run mypy
 ```
+
+## Deploy on Render
+
+`render.yaml` describes one web service with a 1 GB persistent disk for the SQLite database.
+In the Render dashboard choose **New → Blueprint**, pick this repository, and set
+`SIP_CONNECT_SECRET_KEY` (generate it with the command in `.env.example`, and keep it: losing it
+makes saved keys unreadable). The service must run as a single process, because live step
+events and running steps are held in memory. The app has no login of its own, so anyone with the
+URL can use it.

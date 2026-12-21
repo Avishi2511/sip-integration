@@ -1,0 +1,31 @@
+# Render Blueprint: one web service with a persistent disk for the SQLite database.
+# New > Blueprint in the Render dashboard, pick this repo, then fill in the `sync: false` values.
+services:
+  - type: web
+    name: sip-connect
+    runtime: python
+    # A disk needs a paid instance; the free plan has no persistent storage.
+    plan: starter
+    region: singapore
+    buildCommand: pip install uv && uv sync --frozen --no-dev
+    # One process only: live step events and running steps live in this process's memory.
+    startCommand: uv run --no-dev sip-connect --host 0.0.0.0 --port $PORT
+    healthCheckPath: /partners
+    disk:
+      name: data
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12.7"
+      # Fernet key: python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+      # Keep it: losing it makes saved keys and in-flight SIP passwords unreadable.
+      - key: SIP_CONNECT_SECRET_KEY
+        sync: false
+      - key: SIP_CONNECT_DATABASE_URL
+        value: sqlite:////var/data/sip_connect.db
+      # From https://www.vobiz.ai/docs/concepts/ip-whitelisting (SIP signaling, Dec 2026).
+      - key: VOBIZ_SIGNALING_IPS
+        value: 13.203.7.132,65.2.100.211,13.126.98.234,13.235.11.131,13.233.44.61,3.111.255.163,3.111.128.110,43.204.64.203,15.207.232.91,35.154.133.28
+      - key: SIP_CONNECT_LOG_LEVEL
+        value: INFO
