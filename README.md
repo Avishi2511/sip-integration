@@ -73,7 +73,10 @@ uv run mypy
 
 ## Deploy on Render
 
-`render.yaml` describes one web service with a 1 GB persistent disk for the SQLite database.
+`render.yaml` describes one web service on Render's free plan. The free plan has no persistent
+disk, so the SQLite database is wiped on every restart, redeploy or idle spin-down: finish or undo
+each run in one sitting. For lasting data, switch to a paid plan with a disk (see the comments in
+`render.yaml`).
 In the Render dashboard choose **New → Blueprint**, pick this repository, and set
 `SIP_CONNECT_SECRET_KEY` (generate it with the command in `.env.example`, and keep it: losing it
 makes saved keys unreadable). The service must run as a single process, because live step
