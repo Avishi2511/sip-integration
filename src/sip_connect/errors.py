@@ -53,11 +53,12 @@ def describe(exc: StepError | ApiError, *, step: str, partner: str) -> dict[str,
     ):
         return base | {
             "code": "number_registered_elsewhere",
-            "message": f"{partner} says this number is already registered in another "
-            f"{partner} account, so it can't be imported here.",
-            "hint": f"Remove it from the other {partner} account, ask {partner} support to "
-            "release it, or pick another number. A shared or recycled trial number can't be "
-            "imported until it's released.",
+            "message": f"{partner} says this number is already registered, and not in a "
+            f"way we can reuse here, so it can't be imported.",
+            "hint": f"Look for it under Phone Numbers in your {partner} dashboard (check every "
+            f"workspace or org you have) and delete it there. If it isn't in any of yours, ask "
+            f"{partner} support to release it or pick another number: a shared or recycled "
+            "trial number can't be imported until it's released.",
         }
     if exc.side == "partner" and step == "2.3" and exc.status == 400:
         return base | {

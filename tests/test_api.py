@@ -204,5 +204,5 @@ def test_number_held_by_another_partner_account_is_explained() -> None:
     )
     error = describe(exc, step="2.3", partner="Vapi")
     assert error["code"] == "number_registered_elsewhere"
-    assert "another Vapi account" in error["message"]
+    assert "already registered" in error["message"]
     assert "E.164" not in error["hint"]

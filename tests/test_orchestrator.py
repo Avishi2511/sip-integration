@@ -100,6 +100,41 @@ async def test_failed_step_retries_without_duplicates(world_factory) -> None:  #
     assert len(w.vobiz.credentials) == 1 and len(w.vobiz.trunks) == 2
 
 
+async def test_leftover_number_from_lost_run_is_adopted(world_factory) -> None:  # type: ignore[no-untyped-def]
+    w = world_factory("vapi")
+    # An earlier run imported the number, then its history was lost (e.g. a host restart).
+    w.partner.numbers["phon-old"] = {
+        "id": "phon-old",
+        "name": "vobiz-connect-vapi-conn_gone",
+        "number": NUMBER,
+        "credentialId": "cred-gone",
+        "assistantId": "asst-old",
+    }
+    conn, run = await run_to_end(w, request())
+    assert run.state == RunState.CONNECTED
+    assert list(w.partner.numbers) == ["phon-old"]
+    number = w.partner.numbers["phon-old"]
+    assert number["credentialId"] == run.context["partner_trunk_id"]
+    assert number["assistantId"] == "asst-1"
+    assert number["name"] == f"vobiz-connect-vapi-{conn.id}"
+
+
+async def test_hand_added_number_is_not_taken_over(world_factory) -> None:  # type: ignore[no-untyped-def]
+    w = world_factory("vapi")
+    w.partner.numbers["phon-mine"] = {
+        "id": "phon-mine",
+        "name": "My support line",
+        "number": NUMBER,
+        "credentialId": "cred-other",
+    }
+    _, run = await run_to_end(w, request())
+    assert run.state == RunState.FAILED and run.current_step == "2.3"
+    [failed] = [e for e in w.orch.snapshot(run.id) if e.get("status") == "failed"]
+    assert failed["error"]["code"] == "number_in_your_account"
+    assert "phone-numbers/phon-mine" in failed["error"]["hint"]
+    assert w.partner.numbers["phon-mine"]["credentialId"] == "cred-other"
+
+
 async def test_lost_response_is_read_back_not_recreated(world_factory) -> None:  # type: ignore[no-untyped-def]
     w = world_factory("vapi")
     w.vobiz.lose[("POST", "/trunks")] = True  # created on Vobiz, response never arrives

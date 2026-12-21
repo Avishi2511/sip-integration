@@ -139,17 +139,41 @@ class VapiAdapter(PartnerAdapter):
             )
         return str(credential_id)
 
-    async def _find_number(self, number: str, credential_id: str) -> str | None:
-        for obj in items(await self._client.request("GET", "/phone-number")):
-            if _same_number(obj.get("number"), number) and obj.get("credentialId") == credential_id:
-                return str(obj["id"])
-        return None
+    async def _find_number(self, number: str) -> dict[str, Any] | None:
+        body = await self._client.request("GET", "/phone-number", params={"limit": 1000})
+        return next((o for o in items(body) if _same_number(o.get("number"), number)), None)
+
+    async def _adopt_or_refuse(
+        self, ctx: PartnerContext, found: dict[str, Any], credential_id: str
+    ) -> str | None:
+        """Handle the number already being in this Vapi account. Returns a note if adopted."""
+        number_id = str(found["id"])
+        if found.get("credentialId") == credential_id:
+            return None
+        if not str(found.get("name") or "").startswith(f"vobiz-connect-{self.key}-"):
+            # Someone added it by hand or for another setup: don't take it over silently.
+            raise StepError(
+                "number_in_your_account",
+                f"{ctx.number_e164} is already in this Vapi account (phone number "
+                f"{number_id}), set up outside Vobiz Connect.",
+                f"Delete it in the Vapi dashboard ({DASHBOARD}/phone-numbers/{number_id}), "
+                "then retry this step.",
+            )
+        # Left behind by an earlier Vobiz Connect run whose undo history was lost.
+        await self._client.request(
+            "PATCH",
+            f"/phone-number/{number_id}",
+            json={"name": ctx.name, "credentialId": credential_id, "assistantId": ctx.agent_id},
+        )
+        return "Reused this number, left in Vapi by an earlier Vobiz Connect run."
 
     async def import_number(self, ctx: PartnerContext) -> StepOutcome:
         credential_id = self._credential_id(ctx)
-        existing = ctx.state.get("partner_number_id") or await self._find_number(
-            ctx.number_e164, credential_id
-        )
+        note = None
+        existing: str | None = ctx.state.get("partner_number_id")
+        if not existing and (found := await self._find_number(ctx.number_e164)):
+            note = await self._adopt_or_refuse(ctx, found, credential_id)
+            existing = str(found["id"])
         if existing:
             number_id, reused = str(existing), True
         else:
@@ -175,7 +199,8 @@ class VapiAdapter(PartnerAdapter):
                 label=ctx.number_e164,
                 console_link=f"{DASHBOARD}/phone-numbers/{number_id}",
                 reused=reused,
-            )
+            ),
+            note=note,
         )
 
     async def attach_agent(self, ctx: PartnerContext) -> StepOutcome:
