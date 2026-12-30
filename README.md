@@ -4,6 +4,8 @@
 
 **Live demo: [sip-connect.onrender.com](https://sip-connect.onrender.com)**
 
+**Resume Link: https://drive.google.com/file/d/1Ez5cumNAJopXqlUNS4JI2wOMFUKPs_q4/view?usp=drivesdk**
+
 > The demo runs on Render's free plan. The first visit after a quiet spell can take about a
 > minute while the server wakes up, and run history is wiped whenever it sleeps or redeploys.
 
